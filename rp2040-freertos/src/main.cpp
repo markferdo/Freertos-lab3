@@ -125,11 +125,7 @@ void tls_task(void *param)
         vTaskDelay(100);
     }
 }
-//lab_2 starts
-void task1(void *param);
-void task2(void *param);
-void blink_task2();
-//lab_2 ends
+
 void assign_pin(const uint pin) {
     gpio_init(pin);
     gpio_set_dir(pin, GPIO_IN);
@@ -137,21 +133,11 @@ void assign_pin(const uint pin) {
 }
 
 //lab3 starts
-void a(void *param)
-{
-    PicoOsUart u(0, 0, 1, 115200);
-    uint8_t buffer[64];
-    while (true) {
-        if(int count = u.read(buffer, 64, 30); count > 0) {
-            u.write(buffer, count);
-        }
-    }
-}
 
 struct Program {
     PicoOsUart uart;
-    TimerHandle_t inactivityTimer;
-    TimerHandle_t ledTimer;
+    TimerHandle_t inactivityTimer; // timer object
+    TimerHandle_t ledTimer; // timer object
     std::string inputBuffer;
     TickType_t lastLedToggleTick;
 
@@ -160,7 +146,7 @@ struct Program {
 
 void inactivityCallback(TimerHandle_t xTimer) {
     auto *ptr = static_cast<Program*>(pvTimerGetTimerID(xTimer));
-    ptr->inputBuffer.clear();
+    ptr->inputBuffer.clear(); // clear the buffer
     ptr->uart.send("[Inactive]\r\n");
 }
 
@@ -174,10 +160,7 @@ void ledToggleCallback(TimerHandle_t xTimer) {
 
 void processCommand(Program *ptr, const std::string &cmd) {
     if (cmd == "help") {
-        ptr->uart.send("Commands:\r\n"
-                       " help\r\n"
-                       " interval<sec>\r\n"
-                       " time\r\n");
+        ptr->uart.send("Commands: help, interval<sec>, time\r\n");
     }
     else if (cmd.rfind("interval", 0) == 0) {
         int val = atoi(cmd.substr(8).c_str());
@@ -188,7 +171,8 @@ void processCommand(Program *ptr, const std::string &cmd) {
     }
     else if (cmd == "time") {
         TickType_t now = xTaskGetTickCount();
-        float seconds = (now - ptr->lastLedToggleTick) / (float)configTICK_RATE_HZ;
+        //float seconds = (now - ptr->lastLedToggleTick) / (float)configTICK_RATE_HZ;
+        float seconds = (now - ptr->lastLedToggleTick) / 1000.00;
         char buf[32];
         snprintf(buf, sizeof(buf), "%.1f s\r\n", seconds);
         ptr->uart.send(buf);
@@ -203,10 +187,8 @@ void uartTask(void *param) {
     uint8_t c;
 
     while (true) {
-        if (ptr->uart.read(&c, 1, portMAX_DELAY) > 0) {
-            ptr->uart.write((const uint8_t*)"R", 1);
-            ptr->uart.write(&c, 1);
-            xTimerReset(ptr->inactivityTimer, 0);
+        if (ptr->uart.read(&c, 1, pdMS_TO_TICKS(100)) > 0) {
+            xTimerReset(ptr->inactivityTimer, 0); // reset the inactive countdown to 0 and starts counting to 30
 
             if (c == '\r' || c == '\n') {
                 const uint8_t newline[] = {'\r', '\n'};
@@ -224,9 +206,7 @@ void uartTask(void *param) {
     }
 }
 
-
 //lab3 ends
-
 
 int main()
 {
@@ -240,84 +220,28 @@ int main()
 
     ptr.inactivityTimer = xTimerCreate(
         "Inactivity",
-        pdMS_TO_TICKS(30000),
-        pdFALSE,
+        pdMS_TO_TICKS(30000), // this is the timeout
+        pdFALSE, // here auto reload false and it will not restart even we call the callback.
         &ptr,
         inactivityCallback);
 
     ptr.ledTimer = xTimerCreate(
         "LED",
         pdMS_TO_TICKS(5000),
-        pdTRUE,
+        pdTRUE, // auto reload on. Initially 5 but for every callback it changes based on the input
         &ptr,
         ledToggleCallback);
 
     xTimerStart(ptr.ledTimer, 0);
-
+    xTimerStart(ptr.inactivityTimer, 0);
     xTaskCreate(uartTask, "UART", 512, &ptr, 1, nullptr);
-    //lab_2 ends
-
-    static led_params lp1 = { .pin = 20, .delay = 300 };
-
-    gpio_sem = xSemaphoreCreateBinary();
-    //xTaskCreate(blink_task, "LED_1", 256, (void *) &lp1, tskIDLE_PRIORITY + 1, nullptr);
-    //xTaskCreate(gpio_task, "BUTTON", 256, (void *) nullptr, tskIDLE_PRIORITY + 1, nullptr);
-    //xTaskCreate(serial_task, "UART1", 256, (void *) nullptr,
-    //            tskIDLE_PRIORITY + 1, nullptr);
-
-
-
-#if 0
-    xTaskCreate(modbus_task, "Modbus", 512, (void *) nullptr,
-                tskIDLE_PRIORITY + 1, nullptr);
-
-
-    xTaskCreate(display_task, "SSD1306", 512, (void *) nullptr,
-                tskIDLE_PRIORITY + 1, nullptr);
-#endif
-#if 0
-    xTaskCreate(i2c_task, "i2c test", 512, (void *) nullptr,
-                tskIDLE_PRIORITY + 1, nullptr);
-#endif
-#if 0
-    xTaskCreate(tls_task, "tls test", 6000, (void *) nullptr,
-                tskIDLE_PRIORITY + 1, nullptr);
-#endif
     vTaskStartScheduler();
 
     while(true){};
-}
-//lab_2 starts
 
-void task1(void *param) {
-    int ch;
-    while (true) {
-        ch = getchar_timeout_us(0);
-        if (ch != PICO_ERROR_TIMEOUT) {
-            putchar(ch);
-            xSemaphoreGive(charactor_sem);
-        }else {
-            vTaskDelay(1);
-        }
-    }
+    // https://www.freertos.org/Documentation/02-Kernel/04-API-references/11-Software-timers/01-xTimerCreate
 }
 
-void blink_task2() {
-    gpio_put(LED_PIN1, true);
-    vTaskDelay(pdMS_TO_TICKS(100));
-    gpio_put(LED_PIN1, false);
-    vTaskDelay(pdMS_TO_TICKS(100));
-}
-
-void task2(void *param) {
-    while (true) {
-        if (xSemaphoreTake(charactor_sem, portMAX_DELAY) == pdTRUE) {
-            blink_task2();
-        }
-    }
-}
-
-//lab_2 ends
 
 #include <cstdio>
 #include "ModbusClient.h"
