@@ -132,6 +132,16 @@ void assign_pin(const uint pin) {
     gpio_pull_up(pin);
 }
 
+
+
+
+
+
+
+
+
+
+
 //lab3 starts
 
 struct Program {
@@ -140,14 +150,20 @@ struct Program {
     TimerHandle_t ledTimer; // timer object
     std::string inputBuffer;
     TickType_t lastLedToggleTick;
+    SemaphoreHandle_t bufferMutex;
 
-    Program() : uart(0, 0, 1, 115200), inactivityTimer(nullptr), ledTimer(nullptr), lastLedToggleTick(0) {}
+    Program() : uart(0, 0, 1, 115200), inactivityTimer(nullptr), ledTimer(nullptr), lastLedToggleTick(0), bufferMutex(nullptr) {}
 };
 
 void inactivityCallback(TimerHandle_t xTimer) {
     auto *ptr = static_cast<Program*>(pvTimerGetTimerID(xTimer));
-    ptr->inputBuffer.clear(); // clear the buffer
-    ptr->uart.send("[Inactive]\r\n");
+    //ptr->inputBuffer.clear(); // clear the buffer
+
+    if (xSemaphoreTake(ptr->bufferMutex, portMAX_DELAY) == pdTRUE) {
+        ptr->inputBuffer.clear();
+        xSemaphoreGive(ptr->bufferMutex);
+    }
+    ptr->uart.send("Inactive\r\n");
 }
 
 void ledToggleCallback(TimerHandle_t xTimer) {
@@ -171,8 +187,8 @@ void processCommand(Program *ptr, const std::string &cmd) {
     }
     else if (cmd == "time") {
         TickType_t now = xTaskGetTickCount();
-        //float seconds = (now - ptr->lastLedToggleTick) / (float)configTICK_RATE_HZ;
-        float seconds = (now - ptr->lastLedToggleTick) / 1000.00;
+        float seconds = (now - ptr->lastLedToggleTick) / configTICK_RATE_HZ;
+        //float seconds = (now - ptr->lastLedToggleTick) / 1000.00;
         char buf[32];
         snprintf(buf, sizeof(buf), "%.1f s\r\n", seconds);
         ptr->uart.send(buf);
@@ -190,17 +206,21 @@ void uartTask(void *param) {
         if (ptr->uart.read(&c, 1, pdMS_TO_TICKS(100)) > 0) {
             xTimerReset(ptr->inactivityTimer, 0); // reset the inactive countdown to 0 and starts counting to 30
 
-            if (c == '\r' || c == '\n') {
-                const uint8_t newline[] = {'\r', '\n'};
-                ptr->uart.write(newline, sizeof(newline));
+            if (xSemaphoreTake(ptr->bufferMutex, portMAX_DELAY) == pdTRUE) {
+                if (c == '\r' || c == '\n') {
+                    const uint8_t newline[] = {'\r', '\n'};
+                    ptr->uart.write(newline, sizeof(newline));
 
-                if (!ptr->inputBuffer.empty()) {
-                    processCommand(ptr, ptr->inputBuffer);
-                    ptr->inputBuffer.clear();
+                    if (!ptr->inputBuffer.empty()) {
+                        processCommand(ptr, ptr->inputBuffer);
+                        ptr->inputBuffer.clear();
+                    }
+                } else {
+                    ptr->inputBuffer.push_back((char)c);
+                    ptr->uart.write(&c, 1);
                 }
-            } else {
-                ptr->inputBuffer.push_back((char)c);
-                ptr->uart.write(&c, 1);
+
+                xSemaphoreGive(ptr->bufferMutex);
             }
         }
     }
@@ -217,11 +237,12 @@ int main()
     gpio_set_dir(LED_PIN1, true);
 
     Program ptr;
+    ptr.bufferMutex = xSemaphoreCreateMutex();
 
     ptr.inactivityTimer = xTimerCreate(
         "Inactivity",
         pdMS_TO_TICKS(30000), // this is the timeout
-        pdFALSE, // here auto reload false and it will not restart even we call the callback.
+        pdFALSE, // here auto reload false
         &ptr,
         inactivityCallback);
 
@@ -241,6 +262,19 @@ int main()
 
     // https://www.freertos.org/Documentation/02-Kernel/04-API-references/11-Software-timers/01-xTimerCreate
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 #include <cstdio>
